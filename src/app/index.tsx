@@ -1,10 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   StyleSheet, Text, View, ImageBackground, Pressable, Modal, Switch, FlatList,
   TextInput, Alert, Linking, ScrollView, Keyboard, AppState, useWindowDimensions,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { LANGUAGES, Lang, strings } from '../constants/strings';
+import { authorize, getAllUsers, User } from '../database';
+
+// Тривалість авторизації (сесії), секунд. Змініть за потреби.
+const SESSION_SEC = 120;
 
 // ---------- Пункти списку (аналог <string-array>) ----------
 const PARTS = ['cpu', 'gpu', 'ram', 'ssd', 'mb', 'psu'] as const;
@@ -20,15 +24,21 @@ const BACKGROUNDS: Record<string, any> = {
   psu: require('../../assets/images/psu.jpg'),
 };
 
-// Формат часу HH:MM:SS.d
+// Формат часу HH:MM:SS.d (секундомір)
 const formatTime = (ms: number) => {
-  const total = Math.floor(ms / 100); // десяті частки секунди
+  const total = Math.floor(ms / 100);
   const tenth = total % 10;
   const sec = Math.floor(total / 10) % 60;
   const min = Math.floor(total / 600) % 60;
   const hrs = Math.floor(total / 36000);
   const p = (n: number) => String(n).padStart(2, '0');
   return `${p(hrs)}:${p(min)}:${p(sec)}.${tenth}`;
+};
+
+// Формат часу MM:SS (таймер сесії)
+const formatMMSS = (sec: number) => {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(Math.floor(sec / 60))}:${p(sec % 60)}`;
 };
 
 // ---------- Випадаючий список (аналог Spinner) ----------
@@ -97,41 +107,40 @@ function Dropdown({
 
 // ---------- Головний екран ----------
 export default function HomeScreen() {
-  // Розміри вікна: оновлюються при повороті та зміні розміру
   const { width, height } = useWindowDimensions();
   const isLandscape = width > height;
 
   const [lang, setLang] = useState<Lang>('uk');
-  const [withButton, setWithButton] = useState(false); // false = режим 1, true = режим 2
+  const [withButton, setWithButton] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
   const [applied, setApplied] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const [windowOpen, setWindowOpen] = useState(false);
 
-  // ---------- Таймер (секундомір) ----------
-  // Час рахується за мітками часу, а не лічильником +1,
-  // тому він правильний після повороту, дзвінка чи згортання.
-  const [running, setRunning] = useState(false);
-  const [accumulated, setAccumulated] = useState(0); // накопичено до останньої паузи, мс
-  const [startedAt, setStartedAt] = useState<number | null>(null); // коли натиснули Старт
-  const [now, setNow] = useState(Date.now());
+  // ---------- Авторизація + БД ----------
+  const [user, setUser] = useState<User | null>(null);
+  const [nameInput, setNameInput] = useState('');
+  const [loginInput, setLoginInput] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [users, setUsers] = useState<User[]>([]);
 
+  // Таймер сесії: зберігаємо момент закінчення, а не лічильник
+  const [expiresAt, setExpiresAt] = useState<number | null>(null);
+  const [sessionNow, setSessionNow] = useState(Date.now());
+  const sessionLeft = expiresAt ? Math.max(0, Math.ceil((expiresAt - sessionNow) / 1000)) : 0;
+
+  // ---------- Секундомір (лаб. 4) ----------
+  const [running, setRunning] = useState(false);
+  const [accumulated, setAccumulated] = useState(0);
+  const [startedAt, setStartedAt] = useState<number | null>(null);
+  const [now, setNow] = useState(Date.now());
   const elapsed = accumulated + (running && startedAt ? now - startedAt : 0);
 
-  // Оновлення відображення, поки таймер іде
   useEffect(() => {
     if (!running) return;
     const id = setInterval(() => setNow(Date.now()), 100);
-    return () => clearInterval(id); // очищення при паузі / закритті (як onPause/onDestroy)
+    return () => clearInterval(id);
   }, [running]);
-
-  // Аналог onResume: при поверненні в додаток одразу перераховуємо час
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') setNow(Date.now());
-    });
-    return () => sub.remove();
-  }, []);
 
   const timerStart = () => {
     const ts = Date.now();
@@ -158,33 +167,95 @@ export default function HomeScreen() {
     return text;
   };
 
+  // Вихід із системи (вручну або по закінченню часу)
+  const logout = (expired: boolean) => {
+    setUser(null);
+    setExpiresAt(null);
+    setWindowOpen(false);
+    timerReset();
+    if (expired) Alert.alert('⏰', t('session_expired'));
+  };
+  // ref, щоб таймери завжди викликали актуальну версію (з поточною мовою)
+  const logoutRef = useRef(logout);
+  logoutRef.current = logout;
+
+  // Тік таймера сесії: раз на секунду перевіряємо, чи не вийшов час
+  useEffect(() => {
+    if (!expiresAt) return;
+    const id = setInterval(() => {
+      const n = Date.now();
+      setSessionNow(n);
+      if (n >= expiresAt) logoutRef.current(true);
+    }, 1000);
+    return () => clearInterval(id);
+  }, [expiresAt]);
+
+  // Аналог onResume: після згортання / дзвінка / перекриття одразу перераховуємо час
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        const n = Date.now();
+        setNow(n);
+        setSessionNow(n);
+        if (expiresAt && n >= expiresAt) logoutRef.current(true);
+      }
+    });
+    return () => sub.remove();
+  }, [expiresAt]);
+
+  // Підвантаження користувачів з БД (при старті та після входу / виходу)
+  useEffect(() => {
+    getAllUsers().then(setUsers).catch(() => {});
+  }, [user]);
+
+  // Обробка кнопки "Увійти"
+  const handleAuth = async () => {
+    const name = nameInput.trim();
+    const login = loginInput.trim();
+    if (!name || !login) {
+      setAuthError(t('auth_empty'));
+      return;
+    }
+    Keyboard.dismiss();
+    try {
+      const res = await authorize(name, login);
+      if (!res.ok) {
+        setAuthError(t('auth_name_mismatch'));
+        return;
+      }
+      setAuthError('');
+      setUser(res.user);
+      const n = Date.now();
+      setSessionNow(n);
+      setExpiresAt(n + SESSION_SEC * 1000); // старт таймера сесії
+      setNameInput('');
+      setLoginInput('');
+    } catch (e) {
+      setAuthError(String(e));
+    }
+  };
+
   const partOptions: Option[] = PARTS.map((p) => ({ key: p, label: t(`part_${p}`) }));
   const langOptions: Option[] = LANGUAGES.map((l) => ({ key: l.code, label: `${l.flag} ${l.label}` }));
   const currentFlag = LANGUAGES.find((l) => l.code === lang)!.flag;
 
-  // Аналог OnItemSelectedListener
   const handleSelect = (key: string) => {
     setPending(key);
-    if (!withButton) setApplied(key); // Режим 1: без кнопки
+    if (!withButton) setApplied(key);
   };
-
-  // Аналог Button1.setOnClickListener
-  const handleApplyPress = () => setApplied(pending); // Режим 2: по кнопці
-
+  const handleApplyPress = () => setApplied(pending);
   const toggleMode = (value: boolean) => {
     setWithButton(value);
     setPending(null);
     setApplied(null);
   };
 
-  // а) пересилання в нове вікно цього додатку
   const sendToNewWindow = () => {
     if (!message.trim()) return Alert.alert('!', t('empty_msg'));
     Keyboard.dismiss();
     setTimeout(() => setWindowOpen(true), 100);
   };
 
-  // б) пересилання в Telegram
   const sendToTelegram = async () => {
     if (!message.trim()) return Alert.alert('!', t('empty_msg'));
     const text = encodeURIComponent(message);
@@ -202,6 +273,64 @@ export default function HomeScreen() {
   const bg = BACKGROUNDS[applied ?? 'default'];
 
   // ---------- Блоки інтерфейсу ----------
+  const authBlock = (
+    <View style={styles.authCard}>
+      <Text style={styles.authTitle}>{t('auth_title')}</Text>
+
+      <TextInput
+        style={styles.input}
+        value={nameInput}
+        onChangeText={setNameInput}
+        placeholder={t('auth_name')}
+        placeholderTextColor="#888"
+      />
+      <TextInput
+        style={[styles.input, { marginTop: 10 }]}
+        value={loginInput}
+        onChangeText={setLoginInput}
+        placeholder={t('auth_login')}
+        placeholderTextColor="#888"
+        autoCapitalize="none"
+        autoCorrect={false}
+      />
+
+      <Text style={styles.authHint}>{t('auth_hint')}</Text>
+      {authError ? <Text style={styles.authError}>{authError}</Text> : null}
+
+      <Pressable style={[styles.button, { alignSelf: 'stretch' }]} onPress={handleAuth}>
+        <Text style={styles.buttonText}>{t('auth_btn')}</Text>
+      </Pressable>
+
+      <Text style={[styles.label, { marginTop: 20, fontSize: 16 }]}>{t('auth_users')}</Text>
+      {users.length === 0 ? (
+        <Text style={styles.resultText}>{t('auth_no_users')}</Text>
+      ) : (
+        users.slice(0, 5).map((u) => (
+          <Text key={u.id} style={styles.userRow}>
+            👤 {u.name} — {u.login}
+          </Text>
+        ))
+      )}
+    </View>
+  );
+
+  const sessionBlock = user ? (
+    <View style={styles.sessionCard}>
+      <Text style={styles.sessionUser}>
+        👤 {user.name} ({user.login})
+      </Text>
+      <Text style={[styles.sessionTime, sessionLeft <= 30 && { color: '#ff8a80' }]}>
+        ⏳ {t('session_left')}: {formatMMSS(sessionLeft)}
+      </Text>
+      <Pressable
+        style={[styles.smallBtn, { backgroundColor: '#ff8a80', flex: 0, alignSelf: 'stretch', marginTop: 8 }]}
+        onPress={() => logout(false)}
+      >
+        <Text style={styles.buttonText}>{t('logout')}</Text>
+      </Pressable>
+    </View>
+  ) : null;
+
   const timerBlock = (
     <View style={styles.timerCard}>
       <Text style={styles.timerTitle}>{t('timer_title')}</Text>
@@ -218,10 +347,7 @@ export default function HomeScreen() {
             </Text>
           </Pressable>
         )}
-        <Pressable
-          style={[styles.smallBtn, { backgroundColor: '#ff8a80' }]}
-          onPress={timerReset}
-        >
+        <Pressable style={[styles.smallBtn, { backgroundColor: '#ff8a80' }]} onPress={timerReset}>
           <Text style={styles.buttonText}>{t('timer_reset')}</Text>
         </Pressable>
       </View>
@@ -310,22 +436,30 @@ export default function HomeScreen() {
           </View>
 
           <ScrollView
-            contentContainerStyle={[styles.content, isLandscape && styles.contentLandscape]}
+            contentContainerStyle={[
+              styles.content,
+              user && isLandscape && styles.contentLandscape,
+            ]}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
-            {isLandscape ? (
-              // Альбомна орієнтація: дві колонки
+            {!user ? (
+              // Користувач не авторизований: форма входу
+              authBlock
+            ) : isLandscape ? (
               <>
-                <View style={styles.col}>{selectBlock}</View>
+                <View style={styles.col}>
+                  {sessionBlock}
+                  {selectBlock}
+                </View>
                 <View style={styles.col}>
                   {timerBlock}
                   {messageBlock}
                 </View>
               </>
             ) : (
-              // Книжкова орієнтація: одна колонка
               <>
+                {sessionBlock}
                 {selectBlock}
                 {timerBlock}
                 {messageBlock}
@@ -346,7 +480,6 @@ export default function HomeScreen() {
       >
         <View style={styles.winContainer}>
           <Text style={styles.title}>{t('new_window_title')}</Text>
-          {/* Таймер продовжує йти і в новому вікні */}
           <Text style={styles.timerText}>{formatTime(elapsed)}</Text>
           <Text style={styles.label}>{t('received_msg')}</Text>
           <View style={styles.winBox}>
@@ -449,7 +582,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#fff',
     borderRadius: 10,
     width: '100%',
-    minHeight: 60,
+    minHeight: 48,
     padding: 10,
     fontSize: 16,
     color: '#222',
@@ -465,6 +598,31 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  // Авторизація
+  authCard: {
+    backgroundColor: 'rgba(255,255,255,0.15)',
+    padding: 20,
+    borderRadius: 14,
+    width: '100%',
+    maxWidth: 400,
+  },
+  authTitle: { fontSize: 28, fontWeight: 'bold', color: '#fff', textAlign: 'center', marginBottom: 16 },
+  authHint: { color: '#4fc3f7', marginTop: 10, textAlign: 'center' },
+  authError: { color: '#ff8a80', marginTop: 8, textAlign: 'center', fontWeight: '600' },
+  userRow: { color: '#e0e0e0', fontSize: 15, marginTop: 4 },
+  // Сесія
+  sessionCard: {
+    backgroundColor: 'rgba(255,255,255,0.15)',
+    padding: 12,
+    borderRadius: 12,
+    width: '100%',
+    maxWidth: 400,
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  sessionUser: { color: '#fff', fontSize: 17, fontWeight: '600' },
+  sessionTime: { color: '#a5d6a7', fontSize: 22, fontWeight: 'bold', marginTop: 4, fontVariant: ['tabular-nums'] },
+  // Нове вікно
   winContainer: { flex: 1, backgroundColor: '#111', alignItems: 'center', justifyContent: 'center', padding: 20 },
   winBox: { backgroundColor: '#fff', borderRadius: 12, padding: 16, width: '100%', marginBottom: 20 },
   winText: { fontSize: 18, color: '#222' },
