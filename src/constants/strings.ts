@@ -30,6 +30,14 @@ export const strings: Record<Lang, Record<string, string>> = {
     msg_ssd: '💾 Швидке сховище даних без рухомих частин.',
     msg_mb: "🔌 Основа ПК: з'єднує між собою всі компоненти.",
     msg_psu: '🔋 Перетворює струм із розетки та живить усі деталі.',
+    msg_input_label: 'Введіть повідомлення:',
+    msg_placeholder: 'Ваше повідомлення...',
+    btn_open_window: 'У нове вікно додатку',
+    btn_share: '✈️ У Telegram',
+    empty_msg: 'Спочатку введіть повідомлення',
+    new_window_title: 'Нове вікно',
+    received_msg: 'Отримане повідомлення:',
+    back: '← Назад',
   },
   // values/strings.xml (за замовчуванням)
   en: {
@@ -54,6 +62,14 @@ export const strings: Record<Lang, Record<string, string>> = {
     msg_ssd: '💾 Fast data storage with no moving parts.',
     msg_mb: '🔌 The base of a PC: connects all components together.',
     msg_psu: '🔋 Converts mains power and feeds every part.',
+    msg_input_label: 'Enter a message:',
+    msg_placeholder: 'Your message...',
+    btn_open_window: 'To a new app window',
+    btn_share: '✈️ To Telegram',
+    empty_msg: 'Enter a message first',
+    new_window_title: 'New window',
+    received_msg: 'Received message:',
+    back: '← Back',
   },
   // values-de/strings.xml
   de: {
@@ -78,5 +94,13 @@ export const strings: Record<Lang, Record<string, string>> = {
     msg_ssd: '💾 Schneller Datenspeicher ohne bewegliche Teile.',
     msg_mb: '🔌 Die Basis des PCs: verbindet alle Komponenten.',
     msg_psu: '🔋 Wandelt Netzstrom um und versorgt alle Teile.',
+    msg_input_label: 'Nachricht eingeben:',
+    msg_placeholder: 'Ihre Nachricht...',
+    btn_open_window: 'In neues App-Fenster',
+    btn_share: '✈️ An Telegram',
+    empty_msg: 'Zuerst eine Nachricht eingeben',
+    new_window_title: 'Neues Fenster',
+    received_msg: 'Empfangene Nachricht:',
+    back: '← Zurück',
   },
 };
