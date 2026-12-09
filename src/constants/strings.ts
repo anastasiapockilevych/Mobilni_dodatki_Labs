@@ -38,6 +38,11 @@ export const strings: Record<Lang, Record<string, string>> = {
     new_window_title: 'Нове вікно',
     received_msg: 'Отримане повідомлення:',
     back: '← Назад',
+    timer_title: '⏱️ Секундомір',
+    timer_start: 'Старт',
+    timer_pause: 'Пауза',
+    timer_resume: 'Продовжити',
+    timer_reset: 'Скинути',
   },
   // values/strings.xml (за замовчуванням)
   en: {
@@ -70,6 +75,11 @@ export const strings: Record<Lang, Record<string, string>> = {
     new_window_title: 'New window',
     received_msg: 'Received message:',
     back: '← Back',
+    timer_title: '⏱️ Stopwatch',
+    timer_start: 'Start',
+    timer_pause: 'Pause',
+    timer_resume: 'Resume',
+    timer_reset: 'Reset',
   },
   // values-de/strings.xml
   de: {
@@ -102,5 +112,10 @@ export const strings: Record<Lang, Record<string, string>> = {
     new_window_title: 'Neues Fenster',
     received_msg: 'Empfangene Nachricht:',
     back: '← Zurück',
+    timer_title: '⏱️ Stoppuhr',
+    timer_start: 'Start',
+    timer_pause: 'Pause',
+    timer_resume: 'Fortsetzen',
+    timer_reset: 'Zurücksetzen',
   },
 };
